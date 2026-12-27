@@ -1321,6 +1321,8 @@ EOF
     PATCH_SERVICES=0
     PATCH_MIUI_SERVICES=0
     PATCH_MIUI_FRAMEWORK=0
+    FEATURE_KAORIOS_TOOLBOX_2064=0
+    KAORIOS_VERSION_OVERRIDE=""
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -1348,6 +1350,39 @@ EOF
             --kaorios-toolbox)
                 FEATURE_KAORIOS_TOOLBOX=1
                 ;;
+            --kaorios-toolbox-2064)
+                FEATURE_KAORIOS_TOOLBOX_2064=1
+                ;;
+            --kaorios-version)
+                shift
+                KAORIOS_VERSION_OVERRIDE="${1:-}"
+                ;;
+            --kaorios-apk-variant)
+                shift
+                export KAORIOS_APK_VARIANT="${1:-miuix}"
+                ;;
+            --kaorios-no-hide-app)
+                export KAORIOS_HIDE_APP=0
+                ;;
+            --kaorios-no-hide-dev)
+                export KAORIOS_HIDE_DEV=0
+                ;;
+            --kaorios-no-spoof-installer)
+                export KAORIOS_SPOOF_INSTALLER=0
+                ;;
+            --kaorios-remove-hooks)
+                export KAORIOS_REMOVE_HOOKS=1
+                ;;
+            --kaorios-redivision)
+                export KAORIOS_REDIVISION=1
+                ;;
+            --kaorios-fakegapps)
+                export KAORIOS_FAKEGAPPS=1
+                ;;
+            --kaorios-backend)
+                shift
+                export KAORIOS_BACKEND_ZIP="${1:-}"
+                ;;
             --add-gboard)
                 FEATURE_ADD_GBOARD=1
                 ;;
@@ -1358,6 +1393,14 @@ EOF
         esac
         shift
     done
+
+    # Resolve Kaorios version selection (2.0.6.4 overrides legacy 1.0.9)
+    if [ "$KAORIOS_VERSION_OVERRIDE" = "2.0.6.4" ] && [ $FEATURE_KAORIOS_TOOLBOX -eq 1 ]; then
+        FEATURE_KAORIOS_TOOLBOX=0
+        FEATURE_KAORIOS_TOOLBOX_2064=1
+    elif [ $FEATURE_KAORIOS_TOOLBOX_2064 -eq 1 ]; then
+        FEATURE_KAORIOS_TOOLBOX=0
+    fi
 
     # If no JAR specified, patch all
     if [ $PATCH_FRAMEWORK -eq 0 ] && [ $PATCH_SERVICES -eq 0 ] && [ $PATCH_MIUI_SERVICES -eq 0 ] && [ $PATCH_MIUI_FRAMEWORK -eq 0 ]; then
@@ -1372,6 +1415,7 @@ EOF
         [ $FEATURE_CN_NOTIFICATION_FIX -eq 0 ] &&
         [ $FEATURE_DISABLE_SECURE_FLAG -eq 0 ] &&
         [ $FEATURE_KAORIOS_TOOLBOX -eq 0 ] &&
+        [ $FEATURE_KAORIOS_TOOLBOX_2064 -eq 0 ] &&
         [ $FEATURE_ADD_GBOARD -eq 0 ]; then
         FEATURE_DISABLE_SIGNATURE_VERIFICATION=1
         echo "No feature specified, defaulting to --disable-signature-verification"
@@ -1385,7 +1429,8 @@ EOF
     [ $FEATURE_DISABLE_SIGNATURE_VERIFICATION -eq 1 ] && echo "  ✓ Disable Signature Verification"
     [ $FEATURE_CN_NOTIFICATION_FIX -eq 1 ] && echo "  ✓ CN Notification Fix"
     [ $FEATURE_DISABLE_SECURE_FLAG -eq 1 ] && echo "  ✓ Disable Secure Flag"
-    [ $FEATURE_KAORIOS_TOOLBOX -eq 1 ] && echo "  ✓ Kaorios Toolbox (Play Integrity Fix)"
+    [ $FEATURE_KAORIOS_TOOLBOX -eq 1 ] && echo "  ✓ Kaorios Toolbox 1.0.9 (Legacy Play Integrity Fix)"
+    [ $FEATURE_KAORIOS_TOOLBOX_2064 -eq 1 ] && echo "  ✓ Kaorios Toolbox 2.0.6.4 (KeyMint/StrongBox + Native PIF)"
     [ $FEATURE_ADD_GBOARD -eq 1 ] && echo "  ✓ Add Gboard Support"
     echo "============================================"
 
@@ -1395,13 +1440,14 @@ EOF
     [ $FEATURE_CN_NOTIFICATION_FIX -eq 1 ] && FEATURES_CSV="${FEATURES_CSV:+$FEATURES_CSV,}cn_notification_fix"
     [ $FEATURE_DISABLE_SECURE_FLAG -eq 1 ] && FEATURES_CSV="${FEATURES_CSV:+$FEATURES_CSV,}disable_secure_flag"
     [ $FEATURE_KAORIOS_TOOLBOX -eq 1 ] && FEATURES_CSV="${FEATURES_CSV:+$FEATURES_CSV,}kaorios_toolbox"
+    [ $FEATURE_KAORIOS_TOOLBOX_2064 -eq 1 ] && FEATURES_CSV="${FEATURES_CSV:+$FEATURES_CSV,}kaorios_toolbox_2064"
     [ $FEATURE_ADD_GBOARD -eq 1 ] && FEATURES_CSV="${FEATURES_CSV:+$FEATURES_CSV,}add_gboard"
 
     # Initialize environment and check tools
     init_env
     ensure_tools || exit 1
 
-    # Patch requested JARs
+    # Patch requested JARs (apktool pass)
     if [ $PATCH_FRAMEWORK -eq 1 ]; then
         patch_framework
     fi
@@ -1418,8 +1464,17 @@ EOF
         patch_miui_framework
     fi
 
+    # KaoriosToolbox 2.0.6.4 pipeline (runs after apktool passes on framework.jar + services.jar)
+    local kaorios_module_mode="$FEATURE_KAORIOS_TOOLBOX"
+    if [ $FEATURE_KAORIOS_TOOLBOX_2064 -eq 1 ]; then
+        [ $FEATURE_DISABLE_SECURE_FLAG -eq 1 ] && export KAORIOS_DISABLE_SECURE_FLAG=1
+        source "${SCRIPT_DIR}/core/kaorios_2064.sh"
+        apply_kaorios_2064_patches "$API_LEVEL" || exit 1
+        kaorios_module_mode="2.0.6.4"
+    fi
+
     # Create module with manifest metadata
-    create_module "$API_LEVEL" "$DEVICE_NAME" "$VERSION_NAME" "$FEATURE_KAORIOS_TOOLBOX" \
+    create_module "$API_LEVEL" "$DEVICE_NAME" "$VERSION_NAME" "$kaorios_module_mode" \
         "15" "$FEATURES_CSV" "${WORKFLOW_RUN_ID:-local}" "${WORKFLOW_URL:-}" "${WORKFLOW_RELEASE_URL:-}"
 
     echo "All patching completed successfully!"
