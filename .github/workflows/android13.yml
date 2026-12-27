@@ -45,6 +45,23 @@ on:
         required: false
         type: string
         default: 'disable_signature_verification'
+      kaorios_version:
+        description: 'Kaorios Toolbox version (1.0.9 legacy = framework.jar only; 2.0.6.4 = framework.jar + services.jar + 4-ABI libkaoripif.so)'
+        required: false
+        default: '1.0.9'
+        type: choice
+        options:
+          - '1.0.9'
+          - '2.0.6.4'
+      kaorios_apk_variant:
+        description: 'Kaorios Toolbox 2.0.6.4 APK variant to bundle in module (ignored for 1.0.9)'
+        required: false
+        default: 'miuix'
+        type: choice
+        options:
+          - 'miuix'
+          - 'standard'
+          - 'none'
 
 jobs:
   patch:
@@ -63,6 +80,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y p7zip-full wget zip python3 python3-pip
           pip3 install gdown
+
+      - name: Set up Java 21 (for apktool & Kaorios 2.0.6.4 CLI)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Kaorios-Patcher CLI JAR (2.0.6.4)
+        if: contains(github.event.inputs.features, 'kaorios_toolbox_2064') || (contains(github.event.inputs.features, 'kaorios_toolbox') && github.event.inputs.kaorios_version == '2.0.6.4')
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/kaorios-patcher-all.jar
+            ~/.gradle/caches
+          key: kaorios-patcher-cli-2.0.6.4-${{ runner.os }}
 
       - name: Prepare tools directory
         run: |
@@ -117,9 +149,16 @@ jobs:
             NEED_MIUI_SERVICES=1
           fi
           
-          # Kaorios toolbox only needs framework.jar
-          if [[ "$FEATURES" == *"kaorios_toolbox"* ]]; then
+          # Kaorios toolbox: 1.0.9 needs framework.jar; 2.0.6.4 needs framework.jar + services.jar
+          KAORIOS_VER="${{ github.event.inputs.kaorios_version }}"
+          if [[ "$FEATURES" == *"kaorios_toolbox_2064"* ]]; then
             NEED_FRAMEWORK=1
+            NEED_SERVICES=1
+          elif [[ "$FEATURES" == *"kaorios_toolbox"* ]]; then
+            NEED_FRAMEWORK=1
+            if [ "$KAORIOS_VER" = "2.0.6.4" ]; then
+              NEED_SERVICES=1
+            fi
           fi
           
           # Add Gboard needs miui-services.jar and miui-framework.jar
@@ -224,8 +263,14 @@ jobs:
             FEATURE_FLAGS="--disable-signature-verification"
           fi
 
-          if [[ "${{ github.event.inputs.features }}" == *kaorios_toolbox* ]]; then
-            FEATURE_FLAGS="$FEATURE_FLAGS --kaorios-toolbox"
+          if [[ "${{ github.event.inputs.features }}" == *kaorios_toolbox_2064* ]]; then
+            FEATURE_FLAGS="$FEATURE_FLAGS --kaorios-toolbox-2064 --kaorios-apk-variant ${{ github.event.inputs.kaorios_apk_variant || 'miuix' }}"
+          elif [[ "${{ github.event.inputs.features }}" == *kaorios_toolbox* ]]; then
+            if [ "${{ github.event.inputs.kaorios_version }}" = "2.0.6.4" ]; then
+              FEATURE_FLAGS="$FEATURE_FLAGS --kaorios-toolbox-2064 --kaorios-apk-variant ${{ github.event.inputs.kaorios_apk_variant || 'miuix' }}"
+            else
+              FEATURE_FLAGS="$FEATURE_FLAGS --kaorios-toolbox"
+            fi
           fi
           if [[ "${{ github.event.inputs.features }}" == *add_gboard* ]]; then
             FEATURE_FLAGS="$FEATURE_FLAGS --add-gboard"
@@ -343,8 +388,10 @@ jobs:
         run: |
           # Build features list
           FEATURES_LIST=()
-          if [[ "${{ github.event.inputs.features }}" == *kaorios_toolbox* ]]; then
-            FEATURES_LIST+=("- Kaorios Toolbox (Play Integrity Fix)")
+          if [[ "${{ github.event.inputs.features }}" == *kaorios_toolbox_2064* ]] || ([[ "${{ github.event.inputs.features }}" == *kaorios_toolbox* ]] && [ "${{ github.event.inputs.kaorios_version }}" = "2.0.6.4" ]); then
+            FEATURES_LIST+=("- Kaorios Toolbox 2.0.6.4 (Play Integrity Fix + KeyMint/StrongBox + Native PIF)")
+          elif [[ "${{ github.event.inputs.features }}" == *kaorios_toolbox* ]]; then
+            FEATURES_LIST+=("- Kaorios Toolbox 1.0.9 (Legacy Play Integrity Fix)")
           fi
           if [[ "${{ github.event.inputs.features }}" == *add_gboard* ]]; then
             FEATURES_LIST+=("- Add Gboard Support")

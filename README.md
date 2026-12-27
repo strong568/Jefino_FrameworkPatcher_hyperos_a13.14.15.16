@@ -22,7 +22,7 @@ supporting Android 15 and 16
 - **Signature Verification Bypass**: Allows installation of unsigned or modified applications.
 - **CN Notification Fix**: Resolves notification delays on MIUI China ROMs.
 - **Disable Secure Flag**: Enables screenshots and screen recording in secure apps.
-- **Kaorios Toolbox**: Integrates Play Integrity fixes and device spoofing.
+- **Kaorios Toolbox**: Integrates Play Integrity fixes and device spoofing — supports both **1.0.9 (legacy)** and **2.0.6.4** (KeyMint/StrongBox, 4-ABI `libkaoripif.so`, HMA/HideDev/SpoofInstaller via [`hzzmonetvn/Kaorios-Patcher`](https://github.com/hzzmonetvn/Kaorios-Patcher)).
 - **Multi-Platform Support**: Command-line, Web UI, Telegram Bot, and GitHub Actions.
 
 ## Quick Start
@@ -44,8 +44,8 @@ UI.
 git clone https://github.com/FrameworksForge/FrameworkPatcher.git
 cd FrameworkPatcher
 
-# Run patcher
-./scripts/patcher_a15.sh 35 <device_name> <version> [OPTIONS]
+# Run patcher (legacy Kaorios 1.0.9 or latest Kaorios 2.0.6.4)
+./scripts/patcher_a15.sh 35 <device_name> <version> --framework --services --kaorios-toolbox-2064
 ```
 
 For detailed usage instructions, see the [User Guide](docs/guides/USAGE.md).
@@ -56,6 +56,7 @@ Comprehensive documentation is available in the [`docs/`](docs/README.md) direct
 
 - [User Guide](docs/guides/USAGE.md)
 - [Feature Details](docs/features/FEATURE_SYSTEM.md)
+- [Kaorios Toolbox 2.0.6.4 Guide](docs/features/KAORIOS_2064.md)
 - [Developer Guide](docs/guides/developer_guide.md)
 
 ## Support

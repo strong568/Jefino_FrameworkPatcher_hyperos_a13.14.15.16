@@ -51,6 +51,10 @@ create_module() {
         sed -i "s/^versionCode=.*/versionCode=$version_name/" "$module_prop"
         sed -i "s/^author=.*/author=Jᴇғɪɴᴏ ⚝/" "$module_prop"
         sed -i "s/^description=.*/description=Framework patcher compatible with Magisk, KernelSU (KSU), and SUFS. Patched using frameworksforge.github.io\/FrameworkPatcher/" "$module_prop"
+        if [[ "$api_level" =~ ^[0-9]+$ ]]; then
+            sed -i "s/^minApi=.*/minApi=$api_level/" "$module_prop"
+            sed -i "s/^maxApi=.*/maxApi=$api_level/" "$module_prop"
+        fi
 
         # Remove updateJson line
         sed -i "/^updateJson=/d" "$module_prop"
@@ -59,7 +63,6 @@ create_module() {
         # Do NOT append them again — this previously caused duplication.
     fi
 
-    # Update customize.sh with framework replacements
     # Update customize.sh with framework replacements
     local customize_sh="$build_dir/customize.sh"
     if [ -f "$customize_sh" ]; then
@@ -86,6 +89,11 @@ create_module() {
             replace_list="${replace_list}/system/system_ext/framework/miui-services.jar\n"
         fi
 
+        if [ -f "miui-framework_patched.jar" ]; then
+            cp "miui-framework_patched.jar" "$build_dir/system/system_ext/framework/miui-framework.jar"
+            replace_list="${replace_list}/system/system_ext/framework/miui-framework.jar\n"
+        fi
+
         # Replace the empty REPLACE section with our dynamic list
         # We use a temporary file to avoid complex sed escaping issues with newlines
         awk -v r="$replace_list" '{
@@ -101,9 +109,128 @@ create_module() {
         }' "$customize_sh" > "${customize_sh}.tmp" && mv "${customize_sh}.tmp" "$customize_sh"
     fi
 
-    # Copy Kaorios Toolbox files if present (only if enabled)
-    if [ "$kaorios_enabled" -eq 1 ] && [ -d "kaorios_toolbox" ]; then
-        log "Including Kaorios Toolbox components in module"
+    # Copy Kaorios Toolbox files if present (1 / 1.0.9 = legacy, 2 / 2.0.6.4 = 2.0.6.4+)
+    if [ "$kaorios_enabled" = "2" ] || [ "$kaorios_enabled" = "2.0.6.4" ]; then
+        local k2_payload="${WORK_DIR:-.}/kaorios_2064_payload"
+        if [ -d "$k2_payload" ]; then
+            log "Including KaoriosToolbox 2.0.6.4 components in module"
+
+            # 1. Native 4-ABI libkaoripif.so (arm64/arm32 in system/lib*, x86_64/x86 in kaoripif/*)
+            if [ -f "$k2_payload/system/lib64/libkaoripif.so" ]; then
+                mkdir -p "$build_dir/system/lib64"
+                cp "$k2_payload/system/lib64/libkaoripif.so" "$build_dir/system/lib64/libkaoripif.so"
+            fi
+            if [ -f "$k2_payload/system/lib/libkaoripif.so" ]; then
+                mkdir -p "$build_dir/system/lib"
+                cp "$k2_payload/system/lib/libkaoripif.so" "$build_dir/system/lib/libkaoripif.so"
+            fi
+            if [ -d "$k2_payload/kaoripif" ]; then
+                cp -r "$k2_payload/kaoripif" "$build_dir/kaoripif"
+            fi
+
+            # 2. SEPolicy rules, permissions XML, action.sh, post-fs-data.sh
+            local k2_tpl="$k2_payload/module-template"
+            if [ -f "$k2_tpl/sepolicy.rule" ]; then
+                cp "$k2_tpl/sepolicy.rule" "$build_dir/sepolicy.rule"
+            fi
+            if [ -f "$k2_tpl/system/etc/permissions/com.kousei.kaorios.xml" ]; then
+                mkdir -p "$build_dir/system/etc/permissions"
+                cp "$k2_tpl/system/etc/permissions/com.kousei.kaorios.xml" "$build_dir/system/etc/permissions/com.kousei.kaorios.xml"
+            fi
+            if [ -f "$k2_tpl/action.sh" ]; then
+                cp "$k2_tpl/action.sh" "$build_dir/action.sh"
+                chmod +x "$build_dir/action.sh"
+            fi
+            if [ -f "$k2_tpl/post-fs-data.sh" ]; then
+                cp "$k2_tpl/post-fs-data.sh" "$build_dir/post-fs-data.sh"
+                chmod +x "$build_dir/post-fs-data.sh"
+            fi
+
+            # 3. Boot-completed service.sh (resetprop verifiedboot/lockstate + APK install update)
+            if [ -f "$k2_tpl/service.sh" ]; then
+                cp "$k2_tpl/service.sh" "$build_dir/service.sh"
+                cat >> "$build_dir/service.sh" <<'EOF'
+
+if [ -f "${MODDIR:-${0%/*}}/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk" ]; then
+    pm install -r "${MODDIR:-${0%/*}}/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk" >/dev/null 2>&1 || true
+fi
+EOF
+                chmod +x "$build_dir/service.sh"
+            fi
+
+            # 4. Optional KaoriosToolbox 2.0.6.4 APK as priv-app
+            if [ -f "$k2_payload/KaoriosToolbox.apk" ]; then
+                mkdir -p "$build_dir/system/priv-app/KaoriosToolbox"
+                cp "$k2_payload/KaoriosToolbox.apk" "$build_dir/system/priv-app/KaoriosToolbox/KaoriosToolbox.apk"
+                log "  • Bundled KaoriosToolbox 2.0.6.4 APK into system/priv-app/KaoriosToolbox/"
+            fi
+
+            # 5. Extend customize.sh with 4-ABI libkaoripif.so selection, permissions, SELinux labels & ART cache cleanup
+            if [ -f "$customize_sh" ]; then
+                cat >> "$customize_sh" <<'EOF'
+
+# --- KaoriosToolbox 2.0.6.4 post-install setup ---
+TARGET_ARCH="${ARCH:-}"
+if [ -z "$TARGET_ARCH" ]; then
+  case "$(uname -m 2>/dev/null)" in
+    x86_64|amd64) TARGET_ARCH="x64" ;;
+    i?86|x86) TARGET_ARCH="x86" ;;
+    aarch64|arm64) TARGET_ARCH="arm64" ;;
+    arm*) TARGET_ARCH="arm" ;;
+  esac
+fi
+
+case "$TARGET_ARCH" in
+  x64|x86_64)
+    if [ -f "$MODPATH/kaoripif/x86_64/libkaoripif.so" ]; then
+      mkdir -p "$MODPATH/system/lib64"
+      mv -f "$MODPATH/kaoripif/x86_64/libkaoripif.so" "$MODPATH/system/lib64/libkaoripif.so"
+    fi
+    if [ -f "$MODPATH/kaoripif/x86/libkaoripif.so" ]; then
+      mkdir -p "$MODPATH/system/lib"
+      mv -f "$MODPATH/kaoripif/x86/libkaoripif.so" "$MODPATH/system/lib/libkaoripif.so"
+    fi
+    ;;
+  x86|i?86)
+    rm -f "$MODPATH/system/lib64/libkaoripif.so"
+    if [ -f "$MODPATH/kaoripif/x86/libkaoripif.so" ]; then
+      mkdir -p "$MODPATH/system/lib"
+      mv -f "$MODPATH/kaoripif/x86/libkaoripif.so" "$MODPATH/system/lib/libkaoripif.so"
+    fi
+    ;;
+  arm)
+    rm -f "$MODPATH/system/lib64/libkaoripif.so"
+    ;;
+esac
+rm -rf "$MODPATH/kaoripif"
+
+for _kdir in "$MODPATH/system/lib64" "$MODPATH/system/lib" "$MODPATH/system/etc/permissions" "$MODPATH/system/priv-app"; do
+  if [ -d "$_kdir" ]; then
+    set_perm_recursive "$_kdir" 0 0 0755 0644 u:object_r:system_file:s0
+  fi
+done
+
+rm -f /data/data/com.google.android.gms/cache/pif.prop /data/data/com.google.android.gms/pif.prop \
+      /data/data/com.google.android.gms/cache/pif.json /data/data/com.google.android.gms/pif.json
+rm -rf /data/system/package_cache/*
+rm -rf /data/dalvik-cache/arm64/system@framework@* /data/dalvik-cache/arm64/system_ext@framework@*
+rm -rf /data/dalvik-cache/arm/system@framework@* /data/dalvik-cache/arm/system_ext@framework@*
+rm -rf /data/misc/apexdata/com.android.art/dalvik-cache/arm64/system@framework@* /data/misc/apexdata/com.android.art/dalvik-cache/arm64/system_ext@framework@*
+rm -rf /data/misc/apexdata/com.android.art/dalvik-cache/arm/system@framework@* /data/misc/apexdata/com.android.art/dalvik-cache/arm/system_ext@framework@*
+EOF
+            fi
+
+            if [ -f "$k2_payload/version.txt" ]; then
+                local k2_ver
+                k2_ver=$(cat "$k2_payload/version.txt")
+                log "  • Kaorios 2.0.6.4 Payload: $k2_ver"
+            fi
+            log "✓ KaoriosToolbox 2.0.6.4 files added to module"
+        else
+            warn "Kaorios 2.0.6.4 payload directory not found at $k2_payload"
+        fi
+    elif { [ "$kaorios_enabled" = "1" ] || [ "$kaorios_enabled" = "1.0.9" ]; } && [ -d "kaorios_toolbox" ]; then
+        log "Including Kaorios Toolbox 1.0.9 (legacy) components in module"
         
         # 1. Install APK as system app (priv-app)
         if [ -f "kaorios_toolbox/KaoriosToolbox.apk" ]; then
@@ -143,7 +270,7 @@ create_module() {
              log "  • Kaorios Version: $k_ver"
         fi
         
-        log "✓ Kaorios Toolbox files added to module"
+        log "✓ Kaorios Toolbox 1.0.9 files added to module"
     fi
 
     # Generate build manifest
